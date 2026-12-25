@@ -1,0 +1,10 @@
+/classes/
+/dex/
+/tests/
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.aar
+/code.jar
+/resources.zip
