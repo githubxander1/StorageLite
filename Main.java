@@ -14,6 +14,8 @@ import static local.storagelite.Calc.*;
 
 public class Main extends Activity {
  static final int INK=0xff142f31, GREEN=0xff006859, MUTE=0xff536967, BG=0xfff2f6f4, RED=0xffab411d, WHITE=Color.WHITE;
+ final FilePage page=new FilePage(this);
+ protected void onDestroy(){page.generation++;super.onDestroy();}
  LinearLayout body,nav;TextView status;
  Store store;SharedPreferences pref;
  int tab,days=7,sort=0,filter=0;
@@ -45,14 +47,14 @@ public class Main extends Activity {
   getWindow().getDecorView().setSystemUiVisibility(8208);
   LinearLayout root=box(false);root.setBackgroundColor(BG);root.setPadding(dp(14),dp(8),dp(14),dp(10));
   LinearLayout top=box(true);top.addView(text("轻仓",23,INK,true));flex(top,status=text("",12,MUTE,false));
-  top.addView(btn("刷新",false,()->scan(true)));root.addView(top);
+  top.addView(btn("刷新",false,()->{if(tab==4)page.refresh();else scan(true);}));root.addView(top);
   fill(root,body=box(false));root.addView(nav=box(true));setContentView(root);
   Daily.schedule(this);
  }
  final Shizuku.OnRequestPermissionResultListener shResult=(code,result)->{if(code==3)runOnUiThread(()->{if(!isDestroyed())scan(false);});};
  protected void onStart(){super.onStart();Shizuku.addRequestPermissionResultListener(shResult);}
  protected void onStop(){Shizuku.removeRequestPermissionResultListener(shResult);super.onStop();}
- public void onResume(){super.onResume();if(initial||back||store!=null&&store.usage!=Store.allowed(this)){initial=back=false;scan(true);}}
+ public void onResume(){super.onResume();if(tab==4){back=false;page.show();return;}if(initial||back||store!=null&&store.usage!=Store.allowed(this)){initial=back=false;scan(true);}}
  void scan(boolean record){
   if(busy)return;busy=true;status.setText("正在统计…");int period=days;
   Store.worker.execute(()->{
@@ -67,8 +69,9 @@ public class Main extends Activity {
   if(store==null)return;
   body.removeAllViews();nav.removeAllViews();
   status.setText(busy?"处理中…":String.format(Locale.CHINA,"%tR  ·  %d/%d 款",store.time,store.count,store.items.size()));
-  String[] labels={"概览","应用","备份","设置"};
-  for(int i=0;i<4;i++){int j=i;flex(nav,btn(labels[i],tab==i,()->{tab=j;render();}));}
+  String[] labels={"概览","应用","备份","设置","文件"};
+  for(int j:new int[]{0,1,4,2,3})flex(nav,btn(labels[j],tab==j,()->{page.generation++;tab=j;render();}));
+  if(tab==4){page.show();return;}
   if(tab==3){settings();return;}
   if(tab!=2&&!store.usage)body.addView(btn(store.shell?"Shizuku 快照可能滞后 · 授权实时统计":"开启使用情况访问，统计应用空间",true,this::grant));
   if(tab==0){
@@ -264,7 +267,7 @@ public class Main extends Activity {
     else{pref.edit().putBoolean("sh",!pref.getBoolean("sh",false)).apply();scan(false);}
    }catch(Exception e){toast("请在 Shizuku 内授权");}
   }));
-  hint(l,"没有使用情况权限时可查看系统缓存的空间快照。快照可能滞后，不计入历史。\n\n轻仓 1.0  ·  仅本地存储  ·  无网络权限");
+  hint(l,"没有使用情况权限时可查看系统缓存的空间快照。快照可能滞后，不计入历史。\n\n轻仓 1.2  ·  仅本地存储  ·  无网络权限");
  }
  public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);render();}
 }
