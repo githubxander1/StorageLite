@@ -24,8 +24,8 @@ final class Recent extends SimpleFileVisitor<Path> {
  }
  static class Entry {
   final String path;final long size,time;
-  final boolean fresh;
-  Entry(String p,long n,long t,boolean f){path=p;size=n;time=t;fresh=f;}
+  final boolean fresh,estimated;
+  Entry(String p,long n,long t,boolean f,boolean est){estimated=est;path=p;size=n;time=t;fresh=f;}
  }
  interface Sink {void put(String path,long n,long time);}
  Sink sink;
@@ -72,13 +72,13 @@ final class Recent extends SimpleFileVisitor<Path> {
   String path=root.relativize(p).toString().replace(File.separatorChar,'/');
   long t=Math.max(a.creationTime().toMillis(),a.lastModifiedTime().toMillis());
   if(sink!=null)sink.put(path,a.size(),t);
-  else accept(path,a.size(),t,false);
+  else accept(path,a.size(),t,false,false);
   return FileVisitResult.CONTINUE;
  }
- void accept(String path,long n,long t,boolean fresh){
+ void accept(String path,long n,long t,boolean fresh,boolean estimated){
   if(type!=0&&category(path.substring(path.lastIndexOf('/')+1))!=type)return;
   if(wechat&&!wx(path)||!query.isEmpty()&&!path.toLowerCase(Locale.ROOT).contains(query))return;
   if(t<since)return;
-  count++;bytes+=n;files.offer(new Entry(path,n,t,fresh));if(files.size()>limit)files.poll();
+  count++;bytes+=n;files.offer(new Entry(path,n,t,fresh,estimated));if(files.size()>limit)files.poll();
  }
 }

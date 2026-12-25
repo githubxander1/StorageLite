@@ -15,7 +15,7 @@ import static local.storagelite.Main.*;
 
 final class FilePage {
  final Main m;
- int type,period,limit=300;
+ int type,allPeriod,limit=300;
  boolean wechat,largest,onlyNew;
  volatile boolean needsScan=true;
  void refresh(){needsScan=true;limit=300;show();}
@@ -33,9 +33,12 @@ final class FilePage {
    b.addView(m.btn("前往授权",true,()->m.launch(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+m.getPackageName())))));
    return;
   }
+  int newPeriod=m.pref.getInt("fileNewPeriod",1);
+  int period=onlyNew?newPeriod:allPeriod;
+  long since=newPeriod==0?0:System.currentTimeMillis()-spans[newPeriod]*DAY;
   LinearLayout changes=m.box(true);b.addView(changes);
   m.flex(changes,m.btn("所有文件",!onlyNew,()->{onlyNew=false;reset();}));
-  TextView freshButton=m.btn("本次新增",onlyNew,()->{onlyNew=true;period=0;reset();});
+  TextView freshButton=m.btn("最近新增",onlyNew,()->{onlyNew=true;refresh();});
   m.flex(changes,freshButton);
   LinearLayout source=m.box(true);
   m.flex(source,m.btn("共享存储",!wechat,()->{wechat=false;reset();}));
@@ -46,11 +49,11 @@ final class FilePage {
    int n=i;TextView v=m.btn(Recent.TYPES[i],type==i,()->{type=n;reset();});v.setPadding(0,0,0,0);m.flex(types,v);
   }
   LinearLayout options=m.box(true);b.addView(options);
-  m.flex(options,m.btn(dates[period],false,()->new AlertDialog.Builder(m).setItems(dates,(d,w)->{period=w;reset();}).show()));
+  m.flex(options,m.btn(dates[period],false,()->new AlertDialog.Builder(m).setItems(dates,(d,w)->{if(onlyNew)m.pref.edit().putInt("fileNewPeriod",w).apply();else allPeriod=w;reset();}).show()));
   TextView search=m.btn(query.isEmpty()?"搜索名称或路径":"搜索 · "+query,false,this::search);
   search.setSingleLine();search.setEllipsize(TextUtils.TruncateAt.END);m.flex(options,search);
   TextView stamp=m.text("",12,MUTE,false);b.addView(stamp);
-  m.hint(b,wechat?"微信公开目录 · 不含聊天数据库和私有缓存":"按创建或修改时间统计 · 不含隐藏目录及应用私有区");
+  m.hint(b,onlyNew?"按首次发现时间筛选 · 补录项使用文件时间":wechat?"微信公开目录 · 不含聊天数据库和私有缓存":"按创建或修改时间统计 · 不含隐藏目录及应用私有区");
   TextView summary=m.text("正在查找文件…",14,GREEN,true);b.addView(summary);
   ListView list=new ListView(m);m.fill(b,list);
   Recent job=new Recent(Environment.getExternalStorageDirectory().toPath(),type,wechat,period==0?0:System.currentTimeMillis()-spans[period]*DAY,largest,query,limit,()->generation!=token);
@@ -63,13 +66,13 @@ final class FilePage {
      if(generation!=token)return;
      needsScan=false;
     }
-    List<Recent.Entry> result=index.read(job,changesOnly);
+    List<Recent.Entry> result=index.read(job,changesOnly,since);
     m.runOnUiThread(()->{
      if(token!=generation||m.isDestroyed())return;
-     freshButton.setText("本次新增 · "+index.added);
-     stamp.setText(index.previous==0?"首次扫描已建基线，点刷新对比新文件":String.format(Locale.CHINA,"对比 %1$tm/%1$td %1$tR → %2$tm/%2$td %2$tR · 刷新更新",index.previous,index.scanned));
+     freshButton.setText((newPeriod==0?"全部新增":spans[newPeriod]==1?"24 小时新增":spans[newPeriod]+" 天新增")+" · "+index.added);
+     stamp.setText(index.previous==0?"已建立基线，后续发现的新文件会保留":String.format(Locale.CHINA,"上次扫描 %1$tm/%1$td %1$tR · 刷新不会清空新增",index.scanned));
      summary.setText(job.count+" 个文件  ·  "+size(job.bytes)+(job.skipped==0?"":"  ·  跳过 "+job.skipped+" 项"));
-     if(result.isEmpty()){summary.setText(changesOnly&&index.added==0?"本次没有新增文件":"未找到匹配文件，请调整筛选或检查权限");return;}
+     if(result.isEmpty()){summary.setText(changesOnly&&index.added==0?"所选时间内没有新增文件":"未找到匹配文件，请调整筛选或检查权限");return;}
      if(job.count>result.size()&&limit<3000)list.addFooterView(m.btn("显示更多 · 已列出 "+result.size(),false,()->{limit+=300;show();}));
      else if(job.count>result.size())list.addFooterView(m.text("已显示前 3000 项，请缩小范围",13,MUTE,false));
      list.setAdapter(new BaseAdapter(){
@@ -84,7 +87,7 @@ final class FilePage {
         TextView sub=m.text("",12,MUTE,false);sub.setSingleLine();sub.setEllipsize(TextUtils.TruncateAt.END);row.addView(sub);
        }
        Recent.Entry e=result.get(i);int j=e.path.lastIndexOf('/')+1;
-       ((TextView)row.getChildAt(0)).setText((e.fresh?"[新增] ":"")+e.path.substring(j));
+       ((TextView)row.getChildAt(0)).setText((e.fresh?(e.estimated?"[补录] ":"[新增] "):"")+e.path.substring(j));
        ((TextView)row.getChildAt(1)).setText(String.format(Locale.CHINA,"%ty/%<tm/%<td %<tR  ·  %s  ·  %s",e.time,size(e.size),e.path.substring(0,j)));
        return row;
       }
@@ -101,7 +104,7 @@ final class FilePage {
  void detail(Recent.Entry e){
   File f=new File(Environment.getExternalStorageDirectory(),e.path);
   String path=f.getAbsolutePath();
-  new AlertDialog.Builder(m).setTitle(f.getName()).setMessage(String.format(Locale.CHINA,"%tF %<tT  ·  %s  ·  %s\n\n%s",e.time,Recent.TYPES[Recent.category(f.getName())],size(e.size),path))
+  new AlertDialog.Builder(m).setTitle(f.getName()).setMessage((onlyNew?(e.estimated?"补录时间 ":"首次发现 "):"文件时间 ")+String.format(Locale.CHINA,"%tF %<tT  ·  %s  ·  %s\n\n%s",e.time,Recent.TYPES[Recent.category(f.getName())],size(e.size),path))
    .setNeutralButton("复制路径",(d,w)->{m.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("路径",path));m.toast("已复制");})
    .setNegativeButton("关闭",null).setPositiveButton("打开",(d,w)->open(path)).show();
  }

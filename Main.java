@@ -54,7 +54,7 @@ public class Main extends Activity {
  final Shizuku.OnRequestPermissionResultListener shResult=(code,result)->{if(code==3)runOnUiThread(()->{if(!isDestroyed())scan(false);});};
  protected void onStart(){super.onStart();Shizuku.addRequestPermissionResultListener(shResult);}
  protected void onStop(){Shizuku.removeRequestPermissionResultListener(shResult);super.onStop();}
- public void onResume(){super.onResume();if(tab==4){back=false;page.show();return;}if(initial||back||store!=null&&store.usage!=Store.allowed(this)){initial=back=false;scan(true);}}
+ public void onResume(){super.onResume();if(tab==4){back=false;page.refresh();return;}if(initial||back||store!=null&&store.usage!=Store.allowed(this)){initial=back=false;scan(true);}}
  void scan(boolean record){
   if(busy)return;busy=true;status.setText("正在统计…");int period=days;
   Store.worker.execute(()->{
@@ -70,7 +70,7 @@ public class Main extends Activity {
   body.removeAllViews();nav.removeAllViews();
   status.setText(busy?"处理中…":String.format(Locale.CHINA,"%tR  ·  %d/%d 款",store.time,store.count,store.items.size()));
   String[] labels={"概览","应用","备份","设置","文件"};
-  for(int j:new int[]{0,1,4,2,3})flex(nav,btn(labels[j],tab==j,()->{page.generation++;tab=j;render();}));
+  for(int j:new int[]{0,1,4,2,3})flex(nav,btn(labels[j],tab==j,()->{page.generation++;if(j==4)page.needsScan=true;tab=j;render();}));
   if(tab==4){page.show();return;}
   if(tab==3){settings();return;}
   if(tab!=2&&!store.usage)body.addView(btn(store.shell?"Shizuku 快照可能滞后 · 授权实时统计":"开启使用情况访问，统计应用空间",true,this::grant));
@@ -267,7 +267,7 @@ public class Main extends Activity {
     else{pref.edit().putBoolean("sh",!pref.getBoolean("sh",false)).apply();scan(false);}
    }catch(Exception e){toast("请在 Shizuku 内授权");}
   }));
-  hint(l,"没有使用情况权限时可查看系统缓存的空间快照。快照可能滞后，不计入历史。\n\n轻仓 1.2  ·  仅本地存储  ·  无网络权限");
+  hint(l,"没有使用情况权限时可查看系统缓存的空间快照。快照可能滞后，不计入历史。\n\n轻仓 1.3  ·  仅本地存储  ·  无网络权限");
  }
  public void onRequestPermissionsResult(int r,String[] p,int[] g){super.onRequestPermissionsResult(r,p,g);render();}
 }
