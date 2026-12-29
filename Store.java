@@ -33,14 +33,33 @@ class Store extends SQLiteOpenHelper {
   long code,data,cache,last,base,first,delta,codeDelta,when;
   boolean valid,hasBase,saved,ignore;
   int budget;
+  final long[] dates=new long[4],values=new long[4],codes=new long[4];
+  void sample(long now,long[] starts,long t,long c,long d){
+   for(int i=0;i<WINDOWS.length;i++)if(better(now,starts[i],dates[i],t)){
+    dates[i]=t;values[i]=d;codes[i]=c;
+   }
+  }
+  void select(int i){
+   when=dates[i];base=values[i];hasBase=when!=0;
+   delta=hasBase?data-base:0;codeDelta=hasBase?code-codes[i]:0;
+  }
   long total(){return code+data;}
   String id(){return key(p,version,lastUpdateTime);}
  }
  final ArrayList<String> archives=new ArrayList<>();
  final ArrayList<Item> items=new ArrayList<>();
  long free,total,forecast=-1,time;
- int count,period;
- final ArrayList<Long> trend=new ArrayList<>();
+ int count,period,compared;
+ long[] starts=new long[4],spaceDates=new long[4],spaceValues=new long[4];
+ long growth,freeChange,spaceFrom;
+
+ void selectPeriod(int days){
+  period=days;compared=0;int i=0;
+  while(WINDOWS[i]!=days)i++;
+  spaceFrom=spaceDates[i];freeChange=free-spaceValues[i];growth=0;
+  for(Item x:items){x.select(i);if(x.hasBase&&!x.ignore){compared++;growth+=Math.max(0,x.delta);}}
+ }
+ final ArrayList<Long> trend=new ArrayList<>(),trendTimes=new ArrayList<>();
  boolean usage,shell;
  static boolean allowed(Context c){
   return c.getSystemService(AppOpsManager.class).unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS,android.os.Process.myUid(),c.getPackageName())==0;
@@ -60,6 +79,7 @@ class Store extends SQLiteOpenHelper {
  }
  void scan(int days,boolean record){
   period=days;time=System.currentTimeMillis();free=available();total=Environment.getDataDirectory().getTotalSpace();
+  for(int i=0;i<4;i++)starts[i]=start(time,WINDOWS[i]);
   SQLiteDatabase d=getWritableDatabase();PackageManager pm=c.getPackageManager();
   usage=allowed(c);
   Map<String,UsageStats> recent=Collections.emptyMap();
@@ -100,42 +120,49 @@ class Store extends SQLiteOpenHelper {
     d.execSQL("DELETE FROM space WHERE t<? OR t>?",new Object[]{time-366*DAY,time});
     d.execSQL("DELETE FROM h WHERE t<? OR t>?",new Object[]{time-366*DAY,time});
     d.execSQL("INSERT OR REPLACE INTO space VALUES(?,?)",new Object[]{time,free});
-    d.execSQL("DELETE FROM space WHERE t>=? AND t<?",new Object[]{time/3600000*3600000,time});
+    d.execSQL("DELETE FROM space WHERE t>=? AND t<? AND t<>(SELECT min(t) FROM space WHERE t>=?)",new Object[]{time/HOUR*HOUR,time,time/HOUR*HOUR});
    }
    try(Cursor q=d.rawQuery("SELECT t,free FROM space WHERE t>=? ORDER BY t LIMIT 1",new String[]{""+(time-30*DAY)})){
     if(q.moveToFirst())forecast=days(q.getLong(1),free,time-q.getLong(0));
    }
-   try(Cursor q=d.rawQuery("SELECT free FROM space WHERE t>=? ORDER BY t",new String[]{""+(time-30*DAY)})){
-    while(q.moveToNext())trend.add(q.getLong(0));
+   try(Cursor q=d.rawQuery("SELECT t,free FROM space WHERE t>=? AND t<? ORDER BY t",new String[]{""+starts[2],""+time})){
+    while(q.moveToNext()){trendTimes.add(q.getLong(0));trend.add(total-q.getLong(1));}
+    trendTimes.add(time);trend.add(total-free);
+   }
+   try(Cursor q=d.rawQuery("SELECT t,free FROM space WHERE t<? ORDER BY t",new String[]{""+time})){
+    while(q.moveToNext())for(int i=0;i<4;i++)if(better(time,starts[i],spaceDates[i],q.getLong(0))){
+     spaceDates[i]=q.getLong(0);spaceValues[i]=q.getLong(1);
+    }
    }
    for(Item x:items)if(x.valid){
     long installed=x.firstInstallTime;
-    String[] args={x.p,""+installed};
-    try(Cursor q=d.rawQuery("SELECT t,code,data FROM h WHERE p=? AND installed=? ORDER BY t",args)){
-     x.first=x.data;
-     if(q.moveToFirst()){
-      x.first=q.getLong(2);
-      do{
-       if(days>0&&q.getLong(0)>time-days*DAY)break;
-       x.when=q.getLong(0);x.base=q.getLong(2);x.codeDelta=x.code-q.getLong(1);x.hasBase=true;
-       if(days==0)break;
-      }while(q.moveToNext());
+    x.first=x.data;
+    if(!shell){
+     try(Cursor q=d.rawQuery("SELECT t,code,data FROM h WHERE p=? AND installed=? ORDER BY t LIMIT 1",new String[]{x.p,""+installed})){
+      if(q.moveToFirst()){
+       x.first=q.getLong(2);x.sample(time,starts,q.getLong(0),q.getLong(1),x.first);
+      }
+     }
+     try(Cursor q=d.rawQuery("SELECT t,code,data FROM h WHERE p=? AND installed=? AND t>=? AND t<? ORDER BY t",new String[]{x.p,""+installed,""+(time-30*DAY-HOUR),""+time})){
+      while(q.moveToNext())x.sample(time,starts,q.getLong(0),q.getLong(1),q.getLong(2));
      }
     }
-    if(x.hasBase&&!comparable(time-x.when,days))x.hasBase=false;
-    if(x.hasBase)x.delta=x.data-x.base;
     if(record&&!shell){
-     d.execSQL("DELETE FROM h WHERE p=? AND installed=? AND t>=? AND t<>(SELECT min(t) FROM h WHERE p=? AND installed=?)",new Object[]{x.p,installed,time/21600000*21600000,x.p,installed});
+     // Keep the first and latest reading of each hour, including short sessions.
+     long hour=time/HOUR*HOUR;
+     d.execSQL("DELETE FROM h WHERE p=? AND installed=? AND t>=? AND t>(SELECT min(t) FROM h WHERE p=? AND installed=? AND t>=?)",new Object[]{x.p,installed,hour,x.p,installed,hour});
      d.execSQL("INSERT OR REPLACE INTO h VALUES(?,?,?,?,?,?,?)",new Object[]{x.p,installed,time,x.code,x.data,x.cache,x.version});
     }
    }
+   selectPeriod(days);
    d.setTransactionSuccessful();
   }finally{d.endTransaction();}
+  if(record&&count>0&&usage)pref.edit().putLong("lastGood",time).apply();
  }
  String history(Item x){
   StringBuilder b=new StringBuilder();
   try(Cursor q=getReadableDatabase().rawQuery("SELECT t,code,data,v FROM h WHERE p=? AND installed=? ORDER BY t DESC LIMIT 14",new String[]{x.p,""+x.firstInstallTime})){
-   while(q.moveToNext())b.append(String.format(Locale.CHINA,"%tm/%<td  %s  ·  %s  ·  %d\n",q.getLong(0),size(q.getLong(1)),size(q.getLong(2)),q.getLong(3)));
+   while(q.moveToNext())b.append(String.format(Locale.CHINA,"%tm/%<td %<tR  %s  ·  %s  ·  %d\n",q.getLong(0),size(q.getLong(1)),size(q.getLong(2)),q.getLong(3)));
   }return b.toString();
  }
  String warning(){

@@ -1,7 +1,15 @@
 package local.storagelite;
 class Test extends Calc {
  public static void main(String[] args){
- assert comparable(25*3600000L,1)&&!comparable(3*DAY,1)&&!comparable(6*DAY,7)&&comparable(50*DAY,0);
+ java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("Asia/Shanghai"));
+ long now=100*DAY+HOUR,mid=now-9*HOUR;
+ assert start(now,1)==mid&&start(now,7)==mid-6*DAY&&start(now,30)==mid-29*DAY&&start(now,0)==0;
+ assert better(now,mid,0,now-HOUR)&&!better(now,mid,0,now);
+ assert better(now,mid,0,mid-HOUR/2)&&!better(now,mid,0,mid-2*HOUR);
+ assert better(now,mid,mid-HOUR/2,mid+60000)&&!better(now,mid,mid,now-HOUR);
+ assert better(now,0,now-DAY,now-40*DAY);
+ assert percent(64*GB,105*GB)==39&&percent(GB,GB)==0&&percent(0,GB)==100;
+ assert fraction(120,100,200)==0.2f&&fraction(7,7,7)==0.5f;
  assert days(10*GB,7*GB,3*DAY)==7;
  assert days(10*GB,7*GB,DAY)==-1;
  assert days(7*GB,10*GB,10*DAY)==-1;
